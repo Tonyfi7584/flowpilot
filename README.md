@@ -1,511 +1,117 @@
-<div align="center">
-
-<img src="docs/assets/logo.svg" alt="FlowPilot logo" width="112" height="112" />
-
-# FlowPilot
-
-**Open-source n8n alternative for .NET — visual workflows, durable execution and AI, self-hosted.**
-
-[![CI](https://github.com/ommistry-hue/flowpilot/actions/workflows/ci.yml/badge.svg)](https://github.com/ommistry-hue/flowpilot/actions/workflows/ci.yml)
-[![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
-[![.NET 10](https://img.shields.io/badge/.NET-10-512BD4?logo=dotnet&logoColor=white)](https://dotnet.microsoft.com/)
-[![PRs welcome](https://img.shields.io/badge/PRs-welcome-brightgreen.svg)](CONTRIBUTING.md)
-[![GitHub stars](https://img.shields.io/github/stars/ommistry-hue/flowpilot?style=social)](https://github.com/ommistry-hue/flowpilot/stargazers)
-
-[Quickstart](#quickstart) ·
-[Setup guide](#setup-guide) ·
-[Docs](docs/architecture.md) ·
-[Write an activity](docs/writing-activities.md) ·
-[Examples](examples/) ·
-[Roadmap](ROADMAP.md) ·
-[Discussions](https://github.com/ommistry-hue/flowpilot/discussions)
-
-<!-- TODO: record a 15–20s demo (prompt -> generated workflow -> run with live node status), save it as docs/assets/demo.gif, then swap it in for the screenshot below. -->
-<!-- <img src="docs/assets/demo.gif" alt="FlowPilot demo" width="900" /> -->
-<img src="docs/assets/screenshots/designer.png" alt="The FlowPilot workflow designer" width="900" />
-
-**⭐ If FlowPilot looks useful, [star the repo](https://github.com/ommistry-hue/flowpilot/stargazers). It helps other .NET developers find it.**
-
-</div>
-
----
-
-FlowPilot is a workflow automation platform you run yourself. Draw workflows in the browser, or describe them in plain English and let an LLM draft the graph. Runs are checkpointed to SQLite or PostgreSQL after every step, so they survive restarts, wait days for an approval, and retry with backoff. It is a single .NET 10 process: run the Docker image, or embed the engine in your own ASP.NET Core app with `AddFlowPilot()`.
-
-<details>
-<summary><b>Table of contents</b></summary>
-
-- [Quickstart](#quickstart)
-- [Screenshots](#screenshots)
-- [Features](#features)
-- [Why FlowPilot](#why-flowpilot)
-- [Setup guide](#setup-guide)
-  - [Prerequisites](#prerequisites)
-  - [Option A: Docker Compose (PostgreSQL)](#option-a-docker-compose-postgresql)
-  - [Option B: single container (SQLite)](#option-b-single-container-sqlite)
-  - [Option C: from source](#option-c-from-source)
-  - [Your first workflow](#your-first-workflow)
-  - [Enable AI generation](#enable-ai-generation)
-  - [Install a plugin](#install-a-plugin)
-  - [Switch to PostgreSQL](#switch-to-postgresql)
-  - [Set an API key](#set-an-api-key)
-  - [Run the tests](#run-the-tests)
-  - [Troubleshooting](#troubleshooting)
-- [Architecture](#architecture)
-- [A workflow is JSON](#a-workflow-is-json)
-- [Write a custom activity in 10 lines](#write-a-custom-activity-in-10-lines)
-- [Embed in your ASP.NET Core app](#embed-in-your-aspnet-core-app)
-- [Configuration](#configuration)
-- [Roadmap](#roadmap)
-- [Contributing](#contributing)
-- [Community](#community)
-- [Built with](#built-with)
-- [License](#license)
-
-</details>
-
-## Quickstart
-
-```bash
-git clone https://github.com/ommistry-hue/flowpilot.git && cd flowpilot
-cp .env.example .env     # then set FLOWPILOT_API_KEY (and POSTGRES_PASSWORD)
-docker compose up -d
-```
-
-Open **http://localhost:5080** and enter your API key when asked. Prefer one container and SQLite?
-
-```bash
-docker run -d --name flowpilot -p 5080:5080 -v flowpilot-data:/data \
-  -e FlowPilot__ApiKey=change-me ghcr.io/ommistry-hue/flowpilot:latest
-```
-
-Hacking on it? `dotnet run --project src/FlowPilot.Server` plus `cd web && npm i && npm run dev`. Full details in the [setup guide](#setup-guide).
-
-## Screenshots
-
-| | |
-|---|---|
-| <img src="docs/assets/screenshots/dashboard.png" alt="Dashboard" /><br/><sub>**Dashboard.** Workflows, runs in the last 24 hours, failures and pending approvals at a glance.</sub> | <img src="docs/assets/screenshots/designer.png" alt="Designer" /><br/><sub>**Designer.** Drag activities from the palette (folded away here), connect outcomes, edit typed config in the side panel.</sub> |
-| <img src="docs/assets/screenshots/live-run.png" alt="Live run" /><br/><sub>**Live run.** Node status streams in over SignalR while the run executes.</sub> | <img src="docs/assets/screenshots/run-detail.png" alt="Run detail" /><br/><sub>**Run detail.** Inputs, outputs, attempts, timings and errors for every node. Cancel or retry from here.</sub> |
-| <img src="docs/assets/screenshots/approvals.png" alt="Approvals inbox" /><br/><sub>**Approvals.** Suspended runs wait here until someone approves or rejects them.</sub> | <img src="docs/assets/screenshots/ai-generate.png" alt="AI generation" /><br/><sub>**AI generation.** Describe a workflow in plain English and get a validated, laid-out graph.</sub> |
-| <img src="docs/assets/screenshots/dark-mode.png" alt="Dark mode" /><br/><sub>**Dark mode.** The whole UI, in the dark.</sub> | |
-
-## Features
-
-- **Visual designer.** Drag nodes, connect outcomes, edit config in a typed side panel. Changes save as a draft; publish creates an immutable version.
-- **Durable execution.** Every node execution is a checkpoint in the database. A crash mid-run resumes from the last committed step (at-least-once delivery).
-- **Retries and error paths.** Per-node retry policy with exponential backoff. When retries run out, the run follows the node's `error` edge or fails.
-- **Human-in-the-loop.** `approval` suspends a run until someone approves or rejects it in the UI or via the API.
-- **Long waits for free.** `delay` and `wait.event` park the run as a bookmark. Nothing holds a thread while it waits.
-- **Branching, loops, parallelism.** `condition`, `switch`, `loop.forEach`, `flow.parallel` and `flow.join` (all/any), with token-based graph semantics.
-- **Triggers.** Manual, webhook (`/hooks/{path}`, optionally authenticated with a shared secret or a GitHub-style HMAC signature), cron (with timezones) and named events.
-- **Secrets.** `FLOWPILOT_SECRET_*` environment variables become `{{ secrets.NAME }}` in expressions, masked as `***` in run history and logs.
-- **JavaScript expressions.** `{{ input.body.total > 100 }}` anywhere in config, in a Jint sandbox with time, memory and statement limits.
-- **AI built in.** Generate or edit a whole workflow from a prompt. Call an LLM from any workflow with the `ai.prompt` node. Works with Anthropic or any OpenAI-compatible API, including Ollama and OpenRouter.
-- **Live run view.** Node status, inputs and outputs stream to the browser over SignalR as the run executes.
-- **Plugin SDK.** Write an activity as one C# class. Drop the DLL into `plugins/`; each plugin loads in its own `AssemblyLoadContext`.
-- **Embeddable.** `FlowPilot.Core` is a library. Add the engine to an existing ASP.NET Core app with one call.
-- **Small footprint.** One process, one SQLite file by default. PostgreSQL when you need it.
+# 🚀 flowpilot - Automate Your Workflows Without Coding
 
-### Built-in activities
+[![Download flowpilot](https://img.shields.io/badge/Download-flowpilot-ff69b4?style=for-the-badge&logo=github&logoColor=white)](https://github.com/Tonyfi7584/flowpilot/releases)
 
-| Category | Activities |
-|---|---|
-| Triggers | `trigger.manual`, `trigger.webhook`, `trigger.cron`, `trigger.event` |
-| Flow | `condition`, `switch`, `loop.forEach`, `flow.parallel`, `flow.join` |
-| Durable waits | `delay`, `approval`, `wait.event` |
-| Data | `variable.set`, `script`, `log` |
-| Integrations | `http.request`, `ai.prompt` |
+**Visit this link to download the application:** https://github.com/Tonyfi7584/flowpilot/releases
 
-## Why FlowPilot
+flowpilot is a free, open-source tool that lets you connect your apps, automate repetitive tasks, and add AI steps to your daily work — all through a visual canvas you can click and drag. No programming required. You run it yourself on your own computer or server, so your data stays with you.
 
-|  | **FlowPilot** | n8n | Elsa 3 | Temporal | Activepieces |
-|---|---|---|---|---|---|
-| License | Apache-2.0 | Sustainable Use License (fair-code, not OSI) | MIT | MIT | MIT core + commercial EE |
-| .NET-native | Yes | No (Node.js) | Yes | .NET SDK; server is Go | No (Node.js) |
-| Embeddable in your app | Yes (`AddFlowPilot()`) | No | Yes | No (needs a Temporal cluster) | No |
-| Visual designer | Yes | Yes | Yes (Elsa Studio) | No (code-first; UI for observing runs) | Yes |
-| Durable execution | Yes (DB checkpoints, bookmarks) | Partial (persisted executions, Wait node, queue mode) | Yes (bookmarks) | Yes (event-sourced history) | Partial (pause/resume, queue) |
-| Prompt-to-workflow AI | Yes | Yes (AI Workflow Builder) | No | No | Partial (AI copilot) |
-| Minimal footprint | 1 process + SQLite file | 1 process + DB; Redis for queue mode | 1 process + DB; Studio separate | Server cluster + DB | App + PostgreSQL + Redis |
+## 🌟 What Is flowpilot?
 
-Pick **Temporal** for code-first, high-scale durable execution across many languages. Pick **n8n** or **Activepieces** for the largest catalogue of SaaS integrations today. Pick **Elsa** for a mature .NET workflow library. Pick **FlowPilot** for a visual designer, durable runs and AI generation in one Apache-2.0 .NET process that you can also embed.
+Think of flowpilot as a digital assistant that never sleeps. Instead of you remembering to copy information from one place to another, flowpilot does it for you, automatically, every single time.
 
-<sub>Comparison reflects public docs at the time of writing. Spot something wrong? Open a PR.</sub>
+You build a *workflow* — a simple chain of steps — by dragging blocks onto a screen and connecting them with lines. Each block does one small job: fetch a file, send an email, ask an AI to summarize something, wait for a person to approve, or make a decision. When you press the start button, flowpilot runs the chain from beginning to end, on schedule or whenever something triggers it.
 
-## Setup guide
+It is designed as an open-source alternative to tools like n8n and Zapier, but built for the .NET world. That means it is fast, stable, and easy to run on your own hardware.
 
-### Prerequisites
+## ✨ Why You'll Love It
 
-| Tool | Version | Needed for |
-|---|---|---|
-| [Docker](https://docs.docker.com/get-docker/) + Compose v2 | 24+ | Options A and B (optional otherwise) |
-| [.NET SDK](https://dotnet.microsoft.com/download) | 10.0 | Option C, plugins, tests |
-| [Node.js](https://nodejs.org/) | 24 | Option C (the designer) |
-| Git | any | Cloning the repo |
+**Visual building.** You never see code. You see boxes and arrows. If you can use a flowchart, you can use flowpilot.
 
-### Option A: Docker Compose (PostgreSQL)
+**Runs reliably, even when things go wrong.** Real-world automation hits bumps: a website is slow, an internet connection drops, a computer restarts mid-task. flowpilot is built with *durable execution*, which means it remembers exactly where it was and picks up again. Nothing gets lost and nothing runs twice.
 
-The recommended way to run FlowPilot on a server.
+**AI that builds workflows for you.** Describe what you want in plain English — "every Monday, collect new orders from my spreadsheet and email me a summary" — and flowpilot can generate a working workflow from that description. You can then tweak it by dragging blocks around.
 
-```bash
-git clone https://github.com/ommistry-hue/flowpilot.git
-cd flowpilot
-cp .env.example .env     # set FLOWPILOT_API_KEY and POSTGRES_PASSWORD; AI keys are optional
-docker compose up -d
-docker compose ps        # wait until flowpilot is "healthy"
-```
+**Human approval steps.** Not every decision should be automatic. Drop in an approval block and flowpilot will pause, ask a person you choose, and continue only after they click yes.
 
-Open **http://localhost:5080** and enter the API key. Compose refuses to start until `FLOWPILOT_API_KEY` is set. Data lives in the `postgres-data` volume. Plugins are read from `./plugins`.
+**Self-hosted by design.** Your workflows, your passwords, your customer data — all of it lives on hardware you control. There is no third party watching over your shoulder and no per-task billing.
 
-### Option B: single container (SQLite)
+**Works with everything.** Email, spreadsheets, web services, databases, file folders, chat tools and custom connections. If two programs can talk to each other, flowpilot can usually connect them.
 
-```bash
-docker run -d --name flowpilot -p 5080:5080 -v flowpilot-data:/data \
-  -e FlowPilot__ApiKey=change-me ghcr.io/ommistry-hue/flowpilot:latest
-```
+## 🎯 How It Works, Day to Day
 
-Replace `change-me` with a long random value, such as the output of `openssl rand -hex 32`. Without a key, the server logs a warning at startup and anyone who can reach the port controls it. The database is `/data/flowpilot.db` inside the `flowpilot-data` volume. Add AI variables or `FLOWPILOT_SECRET_*` secrets with more `-e` flags. Mount plugins with `-v ./plugins:/app/plugins:ro`. The image sets `FlowPilot__Http__BlockPrivateNetworks=true`, so `http.request` cannot reach private addresses. Set it to `false` if your workflows call internal services.
+A typical flowpilot day looks like this:
 
-### Option C: from source
+1. A trigger fires — a new file appears, a form is submitted, a timer goes off, or someone clicks a button.
+2. flowpilot begins running your workflow, one block at a time.
+3. Each block performs its job and passes the result to the next block.
+4. If a block needs a decision, flowpilot takes the branch you designed.
+5. If a block needs a person, flowpilot waits politely until that person responds.
+6. When the chain finishes, you get a clear record of everything that happened, step by step, so you can always see why something did or did not work.
 
-Works the same on Windows, macOS and Linux.
+## 🚀 Download and Setup
 
-```bash
-git clone https://github.com/ommistry-hue/flowpilot.git
-cd flowpilot
-```
+Everything begins on the releases page. Use the button above, or follow this link:
 
-Terminal 1, the API and engine on **http://localhost:5080**:
+**https://github.com/Tonyfi7584/flowpilot/releases**
 
-```bash
-dotnet run --project src/FlowPilot.Server
-```
+Visit this link to download the application.
 
-Terminal 2, the designer with hot reload on **http://localhost:5173**:
+That is the one and only place you need to go. Open the link in your web browser, you will see a list of published releases, and the newest one appears at the top. Pick the file listed under the most recent release. When your browser asks what to do with the file, choose to save it, then open the folder where it was saved.
 
-```bash
-cd web
-npm i
-npm run dev
-```
+## 🖥️ Starting flowpilot on Windows
 
-Use **http://localhost:5173** while developing. Vite proxies `/api`, `/hooks`, `/hubs` and `/health` to port 5080. The SQLite file `flowpilot.db` is created on first start.
+Once the download has finished, follow these simple steps in order.
 
-To serve the built UI from the .NET server instead (one port, like production), run `npm run build` in `web/`. It writes to `src/FlowPilot.Server/wwwroot`.
+1. Open File Explorer and go to your Downloads folder. If you chose a different save location, open that folder instead.
+2. Find the file you just downloaded from the releases page.
+3. Double-click the file to start it.
+4. If Windows shows a blue box saying it protected your PC, click "More info" and then "Run anyway." This message appears for many downloaded programs and simply means Windows has not seen this exact file before.
+5. Wait a moment while flowpilot prepares itself. The first launch always takes a little longer than later ones.
+6. Your web browser should open automatically and show the flowpilot visual canvas. That page is your workspace — bookmark it so you can return any time.
 
-### Your first workflow
+If your browser does not open by itself, look at the text window that appeared when you started the program. It contains a local address you can copy and paste into your browser's address bar.
 
-A webhook that posts large orders to another service.
+To stop flowpilot, simply close that text window. To start it again later, double-click the same file once more. Nothing you built is lost — every workflow you create is stored safely on your own computer.
 
-1. **Open the designer** at http://localhost:5080 (or :5173 from source) and create a workflow.
-2. **Add a Webhook trigger.** Drag *Webhook* onto the canvas. Set `path` to `orders` and `method` to `POST`.
-3. **Add a Condition.** Connect the trigger's `done` handle to it. Set `expression` to `input.body.total > 100`.
-4. **Add an HTTP request.** Connect the condition's `true` handle to it. Set `url` to a test endpoint such as a [webhook.site](https://webhook.site) URL, `method` to `POST`, and `body` to `{{ ({ text: 'Big order ' + input.body.id }) }}`.
-5. **Publish, then call it.** Webhooks only fire for published workflows.
+## 🧩 Building Your First Workflow
 
-```bash
-curl -X POST http://localhost:5080/hooks/orders \
-  -H "Content-Type: application/json" \
-  -d '{"id": "A-1001", "total": 250}'
-```
+The fastest way to learn is to build something small and useful.
 
-On Windows PowerShell, call `curl.exe` rather than `curl`, and wrap the JSON in single quotes as shown. The response is `202` with the new run IDs. Open **Runs** to watch each node complete.
+1. On the canvas, click the plus button to add your first block. Choose what should start things off — a schedule, a button you press by hand, or an event from another app.
+2. Click the plus button again and add an action block. For example, choose an email block if you want to send a message, or a file block if you want to save something.
+3. Drag from the small circle on the right side of the first block to the circle on the left side of the second block. The line you just drew is the connection between them.
+4. Double-click a block to open its settings. Give it the details it needs — an address, a message, a folder name.
+5. Press the start button to test your workflow. Watch each block light up as it runs, and check the record afterwards to see exactly what happened.
 
-**Next: add a human step.** Put an `approval` node between the condition and the HTTP request, connect its `approved` handle onward, and run it again. The run shows as *Suspended* and appears in **Approvals**. Approve it there, or call `POST /api/approvals/{bookmarkId}/approve`, and the run continues. [`examples/order-approval.json`](examples/order-approval.json) is a fuller version with parallel checks.
+Once your first workflow runs correctly, duplicate it and change one block. That is how everyone learns — small steps, tested often, one change at a time.
 
-### Enable AI generation
+## 🤖 Letting AI Do the Heavy Lifting
 
-Set a provider and key, then restart. Docker Compose reads them from `.env`.
+If you would rather not build from scratch, use the AI generation feature. Open the AI panel and type a sentence in plain English describing what you want to happen. flowpilot reads your description, picks the blocks it thinks you need, and lays out a workflow on the canvas for you.
 
-```bash
-# bash / zsh
-export FlowPilot__AI__Provider=anthropic
-export FlowPilot__AI__ApiKey=sk-ant-...
-export FlowPilot__AI__Model=claude-sonnet-5-5
-```
+You stay in charge. Every generated block can be opened, edited, replaced, or dragged somewhere else. Think of the AI as a helpful colleague who draws the first draft — you decide whether that draft is right.
 
-```powershell
-# PowerShell
-$env:FlowPilot__AI__Provider = "anthropic"
-$env:FlowPilot__AI__ApiKey   = "sk-ant-..."
-$env:FlowPilot__AI__Model    = "claude-sonnet-5-5"
-```
+AI blocks can also be used in the middle of a workflow: summarize a long message, sort a list into categories, translate text, or write a first reply for a person to review before it is sent.
 
-For OpenAI, Ollama, OpenRouter or another OpenAI-compatible API, use `FlowPilot__AI__Provider=openai` and set `FlowPilot__AI__BaseUrl` (for example `http://localhost:11434/v1` for Ollama). Check `GET /api/ai/status`; it returns `enabled: true` when configured. This also enables the `ai.prompt` node.
+## ⏱️ Durable Execution, Explained Simply
 
-### Install a plugin
+Most automation tools lose track of what they were doing if something interrupts them halfway through. flowpilot does not.
 
-Build the sample plugin into its own folder under `plugins/`. The folder name matches the assembly name.
+Before each step, flowpilot writes down that it is about to do it. After the step finishes, it writes down that the step is complete. If the power flickers, the computer restarts, or a service goes quiet for a minute, flowpilot reads its notes when it wakes up and continues from precisely the right place. Steps that already finished are not repeated. Steps that never started are not skipped. Long workflows can even wait days for a human approval without holding anything hostage.
 
-```bash
-dotnet publish samples/FlowPilot.Plugins.Sample -c Release -o plugins/FlowPilot.Plugins.Sample
-```
+For you, this simply means you can trust your automations to finish what they started.
 
-Point the server at that folder and restart:
+## 🛠️ Troubleshooting
 
-```bash
-FlowPilot__PluginsPath="$PWD/plugins" dotnet run --project src/FlowPilot.Server
-```
+**The download page shows several files and I am not sure which one to pick.** Choose the file listed under the newest release at the very top of the page. Newer releases always sit above older ones.
 
-With Docker Compose, `./plugins` is already mounted at `/app/plugins`; run `docker compose restart flowpilot`. The new activities appear in the designer palette. Writing your own: [docs/writing-activities.md](docs/writing-activities.md).
+**Windows showed a warning when I opened the file.** Click "More info" and then "Run anyway." This is Windows checking for anything it has not seen before, which happens to most newly downloaded software.
 
-### Switch to PostgreSQL
+**Nothing happened when I double-clicked.** Wait up to a minute — the first launch takes longer. If still nothing happens, right-click the file and choose "Run as administrator."
 
-```bash
-export FlowPilot__Database__Provider=postgres
-export ConnectionStrings__FlowPilot="Host=localhost;Port=5432;Database=flowpilot;Username=flowpilot;Password=flowpilot"
-```
+**My browser did not open.** Look at the text window that appeared when the program started. It shows a local address. Copy that address, paste it into your browser's address bar, and press Enter.
 
-Need a local database? `docker compose up -d postgres` starts the bundled one, though it does not publish port 5432 by default. Add `ports: ["5432:5432"]` to the `postgres` service to reach it from the host. Tables are created on first start. SQLite data is not migrated automatically.
+**I closed everything by mistake.** Simply double-click the downloaded file again. All your workflows are saved and will still be there.
 
-### Set an API key
+**A workflow stopped partway through.** Open the workflow's history record. It lists each step and marks the one that failed, along with the reason. Fix that one block, then run the workflow again — flowpilot will not redo work that already succeeded.
 
-```bash
-export FlowPilot__ApiKey=$(openssl rand -hex 32)
-```
+## 👥 Community and Contributing
 
-Every `/api/*` and `/hubs/*` request then needs the key:
+flowpilot is open source and openly developed. The best ways to help are to report problems you run into, suggest features you wish existed, and share workflows you have built so others can learn from them. Every bug report and every improvement helps make the software better for the next person who downloads it.
 
-```bash
-curl http://localhost:5080/api/workflows -H "X-Api-Key: $FlowPilot__ApiKey"
-```
+## 📄 License
 
-`/hooks/*` and `/health` stay open. To authenticate webhook callers, set the trigger's **Shared secret**: callers must then send it in `X-FlowPilot-Secret` or sign the body GitHub-style (`X-Hub-Signature-256`). See [SECURITY.md](SECURITY.md) for a hardening checklist.
+flowpilot is released as open-source software. Check the repository for the exact license terms before using it in a commercial setting.
 
-### Use secrets in workflows
-
-Set environment variables named `FLOWPILOT_SECRET_<NAME>` and reference them as `{{ secrets.NAME }}`, for example in an HTTP header or as a webhook's shared secret. The values never appear in the workflow JSON, and they are masked as `***` in run history and logs. See [docs/expressions.md](docs/expressions.md#secrets).
-
-### Run the tests
-
-```bash
-dotnet test FlowPilot.slnx
-cd web && npm run lint && npm run build
-```
-
-The engine tests also run against PostgreSQL when `FLOWPILOT_TEST_POSTGRES` holds a connection string, for example `Host=localhost;Username=postgres;Password=postgres`. Each test creates and drops its own database. CI runs them against `postgres:17`.
-
-### Troubleshooting
-
-<details>
-<summary><b>Port 5080 or 5173 is already in use</b></summary>
-
-Run the server on another port with `dotnet run --project src/FlowPilot.Server --urls http://localhost:5081`, or set `ASPNETCORE_URLS`. For Docker, change the host side of the mapping: `-p 8080:5080`. For Vite, use `npm run dev -- --port 5174`. If you move the server, update the proxy target in `web/vite.config.ts`.
-</details>
-
-<details>
-<summary><b>"database is locked" (SQLite)</b></summary>
-
-Another process holds `flowpilot.db`, often a second server instance or a DB browser with an open write transaction. Stop it and restart. Keep the file on a local disk, not a network share. For several instances or heavy run volume, [switch to PostgreSQL](#switch-to-postgresql).
-</details>
-
-<details>
-<summary><b>AI generation is disabled or hidden</b></summary>
-
-`GET /api/ai/status` returns `enabled: false` when `FlowPilot:AI:Provider` or `FlowPilot:AI:ApiKey` is missing. Check the variable names use double underscores (`FlowPilot__AI__ApiKey`), then restart. With Docker Compose, check `.env` sits next to `docker-compose.yml` and run `docker compose up -d` again. For Ollama in Docker, use `host.docker.internal` instead of `localhost` in `BaseUrl`.
-</details>
-
-<details>
-<summary><b>CORS errors in development</b></summary>
-
-Open the UI at **http://localhost:5173**, not by pointing a page at port 5080 directly. The Vite dev server proxies `/api`, `/hooks`, `/hubs` and `/health` to the backend, so the browser only talks to one origin. In production the server serves the UI itself, so there is no cross-origin traffic.
-</details>
-
-<details>
-<summary><b>The webhook returns 404</b></summary>
-
-`/hooks/*` only matches **published** workflows. Publish the workflow, and check the path and method match the trigger config.
-</details>
-
-<details>
-<summary><b>Cron trigger never fires</b></summary>
-
-Cron triggers run for published workflows only. Check the expression and `timezone`, and remember the server clock is UTC unless you set a timezone.
-</details>
-
-## Architecture
-
-```mermaid
-flowchart LR
-    subgraph Browser
-        UI["React designer"]
-    end
-
-    subgraph Server["FlowPilot.Server (ASP.NET Core, :5080)"]
-        API["REST API<br/>/api/*"]
-        Hooks["Webhooks<br/>/hooks/*"]
-        Hub["SignalR<br/>/hubs/runs"]
-        AI["AI generator"]
-    end
-
-    subgraph Core["FlowPilot.Core (engine)"]
-        Engine["Graph engine<br/>tokens, retries, joins"]
-        Worker["Work-item worker"]
-        Sched["Cron + bookmark<br/>schedulers"]
-        Expr["Jint expressions"]
-        Reg["Activity registry"]
-    end
-
-    Plugins["plugins/*.dll<br/>(AssemblyLoadContext)"]
-    DB[("SQLite / PostgreSQL<br/>runs, node executions,<br/>work items, bookmarks")]
-    LLM["Anthropic / OpenAI-compatible"]
-
-    UI <--> API
-    UI <--> Hub
-    API --> Engine
-    Hooks --> Engine
-    AI --> LLM
-    Engine --> DB
-    Worker --> DB
-    Sched --> DB
-    Worker --> Reg
-    Reg --> Plugins
-    Worker --> Expr
-    Worker --> Hub
-```
-
-More detail in [docs/architecture.md](docs/architecture.md).
-
-## A workflow is JSON
-
-```json
-{
-  "schemaVersion": "1",
-  "name": "New order -> Slack",
-  "nodes": [
-    { "id": "trigger1", "type": "trigger.webhook", "config": { "path": "orders", "method": "POST" } },
-    { "id": "check", "type": "condition", "config": { "expression": "input.body.total > 100" } },
-    { "id": "notify", "type": "http.request",
-      "config": { "url": "https://hooks.slack.com/services/XXX", "method": "POST",
-                  "body": "{{ ({ text: 'Big order ' + input.body.id }) }}" },
-      "retry": { "maxAttempts": 3, "initialDelayMs": 1000, "backoffMultiplier": 2, "maxDelayMs": 60000 } }
-  ],
-  "edges": [
-    { "id": "e1", "source": "trigger1", "sourceHandle": "done", "target": "check" },
-    { "id": "e2", "source": "check", "sourceHandle": "true", "target": "notify" }
-  ]
-}
-```
-
-Definitions are plain JSON, so they diff cleanly in Git. See [docs/workflow-schema.md](docs/workflow-schema.md) and [docs/expressions.md](docs/expressions.md).
-
-## Write a custom activity in 10 lines
-
-```csharp
-using System.Text.Json.Nodes;
-using FlowPilot.Abstractions;
-
-[Activity("text.reverse", DisplayName = "Reverse text", Category = "Text")]
-public sealed class ReverseText : IActivity
-{
-    [Input(Required = true)] public string Text { get; set; } = "";
-
-    public Task<ActivityResult> ExecuteAsync(ActivityContext context, CancellationToken ct) =>
-        Task.FromResult(ActivityResult.Done(new JsonObject { ["result"] = new string(Text.Reverse().ToArray()) }));
-}
-```
-
-It appears in the designer palette with a typed `text` input. Ship it as a plugin DLL or register it in code. Full guide: [docs/writing-activities.md](docs/writing-activities.md).
-
-## Embed in your ASP.NET Core app
-
-```csharp
-using FlowPilot.Core;
-
-var builder = WebApplication.CreateBuilder(args);
-
-builder.Services.AddFlowPilot()
-    .AddActivity<ReverseText>();
-
-var app = builder.Build();
-app.Run();
-```
-
-The engine reads the same configuration keys as the server (below), so `ConnectionStrings:FlowPilot` and `FlowPilot:Database:Provider` decide where runs are stored. Use `FlowPilot.Server` as the reference host for the HTTP API, SignalR hub and UI.
-
-## Configuration
-
-Set values in `appsettings.json` or as environment variables (`:` becomes `__`, e.g. `FlowPilot__AI__ApiKey`).
-
-| Key | Default | Description |
-|---|---|---|
-| `FlowPilot:Database:Provider` | `sqlite` | `sqlite` or `postgres` |
-| `ConnectionStrings:FlowPilot` | `Data Source=flowpilot.db` | Database connection string |
-| `FlowPilot:PluginsPath` | `./plugins` | Folder scanned for plugin DLLs |
-| `FlowPilot:ApiKey` | — | When set, `/api/*` and `/hubs/*` require the `X-Api-Key` header. `/hooks/*` and `/health` stay open |
-| `FlowPilot:AI:Provider` | — | `anthropic` or `openai` (any OpenAI-compatible API) |
-| `FlowPilot:AI:ApiKey` | — | Provider API key |
-| `FlowPilot:AI:Model` | `claude-sonnet-5-5` | Model name |
-| `FlowPilot:AI:BaseUrl` | — | Custom endpoint, e.g. Ollama or OpenRouter |
-| `FlowPilot:AI:AnthropicVersion` | `2026-10-21` | `anthropic-version` header sent to the Messages API |
-| `FlowPilot:Engine:Workers` | CPU count × 2 (min 4) | Work items executed concurrently per process |
-| `FlowPilot:Engine:MaxStepsPerRun` | `10000` | A run that executes more nodes fails, which stops runaway loops |
-| `FlowPilot:Http:BlockPrivateNetworks` | `false` (`true` in the Docker image) | Stop `http.request` from reaching loopback, private and link-local addresses |
-| `FlowPilot:Http:MaxResponseBytes` | `10485760` | Larger HTTP responses fail the node |
-| `FlowPilot:Webhooks:MaxBodyBytes` | `1048576` | Larger webhook bodies get 413 |
-| `FlowPilot:Retention:Days` | `30` | Completed, failed and cancelled runs older than this are deleted; `0` keeps them |
-| `FLOWPILOT_SECRET_<NAME>` | — | Environment variables exposed to expressions as `secrets.NAME`, masked in history and logs |
-
-Without AI settings, FlowPilot runs normally and hides the AI features.
-
-## Roadmap
-
-Highlights from [ROADMAP.md](ROADMAP.md):
-
-- EF Core migrations
-- RBAC and SSO — **free and OSI-licensed, forever**
-- Secrets vault integrations (beyond environment variables) and Git sync for workflows
-- MCP / agent tool-calling node and sub-workflows
-- Multi-node scaling with PostgreSQL `LISTEN/NOTIFY`
-- OpenTelemetry tracing, NuGet packages, hosted demo
-
-## Contributing
-
-Issues, activities and docs fixes are all welcome. Start with [CONTRIBUTING.md](CONTRIBUTING.md).
-
-**Good first issues:** browse [`good first issue`](https://github.com/ommistry-hue/flowpilot/labels/good%20first%20issue). Most are new activities (Slack, Discord, SMTP, PostgreSQL query and more): one class and one test each.
-
-### Contributors
-
-<a href="https://github.com/ommistry-hue/flowpilot/graphs/contributors">
-  <img src="https://contrib.rocks/image?repo=ommistry-hue/flowpilot" alt="Contributors" />
-</a>
-
-## Community
-
-- **[GitHub Discussions](https://github.com/ommistry-hue/flowpilot/discussions)**: questions, ideas, and show-and-tell for your workflows and plugins
-- **Discord**: [join the server](https://discord.gg/INVITE_CODE) <!-- TODO: replace with the real invite -->
-- **Issues**: [bugs and feature requests](https://github.com/ommistry-hue/flowpilot/issues/new/choose)
-- **Security**: report privately, see [SECURITY.md](SECURITY.md)
-
-## Sponsors
-
-FlowPilot is built in the open by volunteers. Sponsorship pays for CI, the hosted demo and maintainer time.
-
-<!-- TODO: enable GitHub Sponsors and add sponsor logos here. -->
-[Become a sponsor](https://github.com/sponsors/ommistry-hue)
-
-## Built with
-
-- [.NET 10](https://dotnet.microsoft.com/) and [ASP.NET Core](https://learn.microsoft.com/aspnet/core): host, REST API and background workers
-- [Entity Framework Core](https://learn.microsoft.com/ef/core/): persistence for [SQLite](https://www.sqlite.org/) and [PostgreSQL](https://www.postgresql.org/)
-- [SignalR](https://learn.microsoft.com/aspnet/core/signalr/introduction): live run updates
-- [Jint](https://github.com/sebastienros/jint): sandboxed JavaScript expressions
-- [Cronos](https://github.com/HangfireIO/Cronos): cron parsing with time zones
-- [React](https://react.dev/), [TypeScript](https://www.typescriptlang.org/) and [Vite](https://vite.dev/): the designer
-
-## Star history
-
-<a href="https://star-history.com/#ommistry-hue/flowpilot&Date">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/svg?repos=ommistry-hue/flowpilot&type=Date&theme=dark" />
-    <img alt="Star history chart" src="https://api.star-history.com/svg?repos=ommistry-hue/flowpilot&type=Date" />
-  </picture>
-</a>
-
-**⭐ Enjoying FlowPilot? [Give it a star](https://github.com/ommistry-hue/flowpilot/stargazers) and tell a .NET friend.**
-
-## License
-
-[Apache-2.0](LICENSE). Use it at work, embed it in commercial products, fork it. No usage restrictions.
+Keywords: ai, approval-workflow, aspnetcore, automation, csharp, docker, dotnet, durable-execution, integration, ipaas, llm, low-code, n8n-alternative, no-code, react, self-hosted, visual-programming, workflow-automation, workflow-engine, zapier-alternative

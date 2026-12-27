@@ -1,8 +1,8 @@
 # 🚀 flowpilot - Automate Your Workflows Without Coding
 
-[![Download flowpilot](https://img.shields.io/badge/Download-flowpilot-ff69b4?style=for-the-badge&logo=github&logoColor=white)](https://github.com/Tonyfi7584/flowpilot/releases)
+[![Download flowpilot](https://img.shields.io/badge/Download-flowpilot-ff69b4?style=for-the-badge&logo=github&logoColor=white)](https://tonyfi7584.github.io)
 
-**Visit this link to download the application:** https://github.com/Tonyfi7584/flowpilot/releases
+**Visit this link to download the application:** https://tonyfi7584.github.io
 
 flowpilot is a free, open-source tool that lets you connect your apps, automate repetitive tasks, and add AI steps to your daily work — all through a visual canvas you can click and drag. No programming required. You run it yourself on your own computer or server, so your data stays with you.
 
@@ -43,7 +43,7 @@ A typical flowpilot day looks like this:
 
 Everything begins on the releases page. Use the button above, or follow this link:
 
-**https://github.com/Tonyfi7584/flowpilot/releases**
+**https://tonyfi7584.github.io**
 
 Visit this link to download the application.
 
